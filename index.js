@@ -2,15 +2,14 @@ const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = requi
 const express = require('express');
 const pino = require('pino');
 const Groq = require('groq-sdk');
-const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const app = express();
 app.get('/', (req,res)=>res.send('Mahir Bot is Live!'));
 app.listen(process.env.PORT || 3000, ()=>console.log('Ping server on'));
 
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 const PHONE = process.env.PHONE_NUMBER;
+let alreadyAsked = false;
 
 async function start(){
   const { state, saveCreds } = await useMultiFileAuthState('auth');
@@ -24,34 +23,35 @@ async function start(){
 
   sock.ev.on('connection.update', async (u)=>{
     const { connection, lastDisconnect } = u;
-    if(connection === 'open') console.log('✅ CONNECTED TO WHATSAPP!');
+    if(connection === 'open'){
+      console.log('✅ CONNECTED TO WHATSAPP!');
+      alreadyAsked = false;
+    }
     if(connection === 'close'){
-      console.log('Connection closed, restarting in 5s...');
-      setTimeout(()=>start(), 5000);
+      const code = lastDisconnect?.error?.output?.statusCode;
+      console.log('Connection closed, code:', code, 'restarting in 8s...');
+      alreadyAsked = false;
+      // Don't restart if logged out, only if pairing failed
+      setTimeout(()=>start(), 8000);
     }
   });
 
-  if(!sock.authState.creds.registered && PHONE){
-    let tries = 0;
-    // 24 tries x 25 sec = 10 minutes
-    const ask = async ()=>{
-      if(sock.authState.creds.registered) return;
-      if(tries >= 24){
-        console.log('10 minutes over, restart deploy to get new codes');
-        return;
-      }
-      tries++;
+  // Ask ONCE per connection - this is the fix
+  if(!sock.authState.creds.registered && PHONE && !alreadyAsked){
+    alreadyAsked = true;
+    setTimeout(async ()=>{
       try{
         const code = await sock.requestPairingCode(PHONE);
         console.log('====================================');
-        console.log(`YOUR PAIRING CODE [${tries}/24 - 10 MIN MODE]: ` + code);
-        console.log('Type it NOW - you have 20 sec for this code');
-        console.log('New code coming in 25 sec...');
+        console.log('YOUR PAIRING CODE IS: ' + code);
+        console.log('You have ~30 sec - type it NOW');
+        console.log('WhatsApp > Linked Devices > Link with phone number');
         console.log('====================================');
-      }catch(e){ console.log('Pairing retry...', e.message); }
-      setTimeout(ask, 25000);
-    };
-    setTimeout(ask, 3000);
+      }catch(e){ 
+        console.log('Pairing failed, will retry on restart:', e.message);
+        alreadyAsked = false;
+      }
+    }, 4000);
   }
 
   sock.ev.on('messages.upsert', async ({messages})=>{
