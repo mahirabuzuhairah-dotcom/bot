@@ -10,7 +10,7 @@ app.listen(process.env.PORT || 3000, ()=>console.log('Ping server on'));
 
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-const PHONE = process.env.PHONE_NUMBER; // e.g 256700000000 no +
+const PHONE = process.env.PHONE_NUMBER;
 
 async function start(){
   const { state, saveCreds } = await useMultiFileAuthState('auth');
@@ -26,23 +26,32 @@ async function start(){
     const { connection, lastDisconnect } = u;
     if(connection === 'open') console.log('✅ CONNECTED TO WHATSAPP!');
     if(connection === 'close'){
-      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-      if(shouldReconnect) start();
+      console.log('Connection closed, restarting in 5s...');
+      setTimeout(()=>start(), 5000);
     }
   });
 
-  // Ask for pairing code if not registered
   if(!sock.authState.creds.registered && PHONE){
-    setTimeout(async ()=>{
+    let tries = 0;
+    // 24 tries x 25 sec = 10 minutes
+    const ask = async ()=>{
+      if(sock.authState.creds.registered) return;
+      if(tries >= 24){
+        console.log('10 minutes over, restart deploy to get new codes');
+        return;
+      }
+      tries++;
       try{
         const code = await sock.requestPairingCode(PHONE);
         console.log('====================================');
-        console.log('YOUR PAIRING CODE IS: ' + code);
-        console.log('Go to WhatsApp > Linked Devices > Link with phone number');
-        console.log('Enter this code: ' + code);
+        console.log(`YOUR PAIRING CODE [${tries}/24 - 10 MIN MODE]: ` + code);
+        console.log('Type it NOW - you have 20 sec for this code');
+        console.log('New code coming in 25 sec...');
         console.log('====================================');
-      }catch(e){ console.log('Pairing error:', e.message); }
-    }, 3000);
+      }catch(e){ console.log('Pairing retry...', e.message); }
+      setTimeout(ask, 25000);
+    };
+    setTimeout(ask, 3000);
   }
 
   sock.ev.on('messages.upsert', async ({messages})=>{
@@ -51,10 +60,7 @@ async function start(){
     const text = m.message.conversation || m.message.extendedTextMessage?.text || '';
     if(!text) return;
     const from = m.key.remoteJid;
-    console.log('Message:', text);
-
     if(text.toLowerCase() === '.ping') return sock.sendMessage(from, {text: 'Pong! Mahir Bot is alive 🔥'});
-
     try{
       const chat = await groq.chat.completions.create({
         messages: [{role:'user', content: text}],
