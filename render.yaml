@@ -1,0 +1,11 @@
+services:
+    - type: web
+    name: mahir-bot
+    env: node
+    buildCommand: "npm install && pip install -r requirements.txt"
+    startCommand: "node index.js"
+    envVars:
+            - key: GROQ_API_KEY
+        sync: false
+            - key: GEMINI_API_KEY
+        sync: false
